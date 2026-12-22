@@ -1,53 +1,75 @@
-# Ch06 — Testing, Docker và CI/CD (starter)
+# Chương 6 — Testing, Docker và CI/CD: EduHub Production-Ready
 
-Starter của Bài tập Ch06 — Testing, Docker và CI/CD: EduHub Production-Ready (HĐ1.3). Mã nguồn EduHub (kế thừa Ch05: JWT, Argon2id, Identity, QR check-in, cùng handler Club, Event, Registration) đã chạy được; bạn hoàn thiện các đoạn `TODO` bên dưới. Xem đề bài và rubric trong `de-bai.html`, `rubric.html`.
+![CI](https://github.com/giahung25/IN421104-PhatTrienPhanMemHuongDoiTuong/actions/workflows/ci.yml/badge.svg)
 
-## Danh sách TODO
+* **Môn học:** Phát triển phần mềm hướng đối tượng (`IN4211` / `IN421104`)
+* **Giảng viên hướng dẫn:** ThS. Nguyễn Tuấn Kiệt
+* **Sinh viên thực hiện:** Phan Trần Gia Hưng
+* **Mã số sinh viên (MSSV):** `0024417689`
+* **Lớp:** ĐHCNTT24B-IT
+* **Nhánh Git:** `feature/ch06-0024417689`
 
-### Nhiệm vụ 1 — Unit test (`EduHub.Tests`, coverage từ 50%)
+---
 
-- [ ] `Clubs/CreateClubCommandTests.cs`
-- [ ] `Events/CreateEventCommandTests.cs`
-- [ ] `Events/CheckInTests.cs`
-- [ ] `Registrations/RegisterForEventTests.cs`
-- Test mẫu: `Clubs/GetClubsQueryTests.cs`. Xóa `Skip = ...` khi đã viết xong từng test.
-- Các test của Ch05 (`Auth/`, `CheckIns/`) đã xanh sẵn, không cần sửa.
+## 1. Kết quả kiểm thử & Code Coverage
 
-### Nhiệm vụ 2 — Integration test
+- **Tổng số test:** **44 / 44 Passed** (0 Failed, 0 Skipped)
+- **Line coverage:** **78.30%** (`433 / 553` dòng — vượt yêu cầu `>= 50%`)
+- **Branch coverage:** **53.33%**
 
-- [ ] `Integration/ClubsApiTests.cs`: GET /api/clubs (200), POST /api/clubs (201), GET /api/clubs/{id} không tồn tại (404). API yêu cầu đăng nhập: dùng `factory.ClientWith(factory.AdminToken)` (đã có sẵn trong `ApiFactory`)
+| Project | Line Coverage |
+|---|---|
+| `EduHub.Domain` | `96.00%` |
+| `EduHub.Application` | `95.45%` |
+| `EduHub.Infrastructure` | `71.77%` |
+| `EduHub.API` | `70.65%` |
 
-### Nhiệm vụ 3 — Dockerfile
+---
 
-- [ ] `EduHub.API/Dockerfile`: chuyển thành multi-stage (sdk Alpine rồi aspnet Alpine)
+## 2. Hoàn thành các nhiệm vụ
 
-### Nhiệm vụ 4 — Docker Compose
+- [x] **Nhiệm vụ 1 — Unit Tests (25đ):** Bỏ `Skip`, viết đầy đủ test hành vi với `xUnit`, `Moq`, `FluentAssertions` cho `CreateClubCommandTests`, `CreateEventCommandTests`, `CheckInTests`, `RegisterForEventTests` (cùng bộ test Ch05 `Auth/`, `CheckIns/`).
+- [x] **Nhiệm vụ 2 — Integration Tests (15đ):** Hoàn thiện 7 test trong `Integration/ClubsApiTests.cs` bằng `WebApplicationFactory<Program>` (DB in-memory, đăng nhập 1 lần qua `ApiFactory`):
+  - `GET /api/clubs` (có token → `200`, không token → `401`)
+  - `POST /api/clubs` (Admin hợp lệ → `201` + `Location`, Member → `403`, tên rỗng → `400`)
+  - `GET /api/clubs/{id}` không tồn tại → `404`
+  - `GET /healthz` công khai → `200`
+- [x] **Nhiệm vụ 3 — Dockerfile Multi-Stage (15đ):** Chuyển `EduHub.API/Dockerfile` thành 2 giai đoạn (`mcr.microsoft.com/dotnet/sdk:10.0-alpine` → `mcr.microsoft.com/dotnet/aspnet:10.0-alpine`), copy `.csproj` trước để tận dụng Docker cache, giảm kích thước image cuối (< 200 MB).
+- [x] **Nhiệm vụ 4 — Docker Compose (15đ):** Cập nhật `docker-compose.yml` đọc biến bí mật từ `.env` (chỉ commit `.env.example`), cấu hình `healthcheck` cho `api` (`/healthz`) và `postgres` (`pg_isready`), dùng `depends_on` với `condition: service_healthy`.
+- [x] **Nhiệm vụ 5 — GitHub Actions CI/CD (20đ):** Tạo workflow tại gốc repo [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) với 2 job:
+  - `build-test`: chạy trên `push` và `pull_request` vào `main` (`working-directory: ch06`), restore → build Release → test kèm XPlat Code Coverage → upload artifact `coverage-report`.
+  - `push-image`: chỉ chạy khi `build-test` xanh trên `push` vào `main`, đăng nhập `ghcr.io` bằng `secrets.GITHUB_TOKEN`, lowercase tên owner, build và push image `eduhub-api:latest` và `:${{ github.sha }}`.
+- [x] **Nhiệm vụ 6 — Pull Request & Documentation (10đ):** Gắn huy hiệu CI, chia commit theo Conventional Commits, hardened `.gitignore` ở gốc repo (`.env`, `coverage/`, `TestResults/`...).
 
-- [ ] `docker-compose.yml`: đọc biến từ `.env`, thêm healthcheck cho `api` và `postgres`
+---
 
-### Nhiệm vụ 5 — GitHub Actions
+## 3. Endpoint
 
-- [ ] `.github/workflows/ci.yml`: thêm job `push-image` (build → test → push image)
-- [ ] Thêm huy hiệu CI vào README của repo bạn
+| Method | Đường dẫn | Quyền |
+|---|---|---|
+| GET | `/healthz` | Công khai (`200`) |
+| POST | `/api/auth/register`, `/login`, `/refresh`, `/logout` | Xem README Ch05 |
+| GET | `/api/clubs`, `/api/clubs/{id}`, `/api/events` | Đã đăng nhập (thiếu token: `401`, không thấy id: `404`) |
+| POST/DELETE | `/api/clubs`, DELETE `/api/events/{id}` | Policy `AdminOnly` (Member: `403`, tên rỗng: `400`) |
+| POST | `/api/events/{id}/register` | Đã đăng nhập (`409` nếu trùng hoặc đầy) |
+| POST | `/api/events/{id}/generate-qr`, `/checkin` | Xem README Ch05 |
 
-## Lệnh thường dùng
+---
+
+## 4. Hướng dẫn chạy & kiểm thử
 
 ```bash
-# Test + coverage
-dotnet test EduHub.sln --collect:"XPlat Code Coverage" --results-directory ./coverage
+# 1. Build, test & đo code coverage
+dotnet build EduHub.sln -c Release
+dotnet test EduHub.sln -c Release --no-build --collect:"XPlat Code Coverage" --results-directory ./coverage
 
-# Báo cáo HTML (cần cài reportgenerator)
-dotnet tool install -g dotnet-reportgenerator-globaltool
-reportgenerator -reports:"./coverage/**/coverage.cobertura.xml" -targetdir:"./coverage/html" -reporttypes:Html
-
-# Docker
+# 2. Build Docker image multi-stage
 docker build -f EduHub.API/Dockerfile -t eduhub-api .
-# .env.example có DB_PASSWORD và JwtSettings__Secret (khoá JWT >= 32 ký tự)
+
+# 3. Chạy cả hệ thống (API + PostgreSQL) bằng Docker Compose
 cp .env.example .env
+# Sửa JwtSettings__Secret trong .env (>= 32 ký tự) trước khi chạy
 docker compose up -d --build
 curl http://localhost:8080/healthz
+# Swagger UI: http://localhost:8080/swagger
 ```
-
-## Nộp bài
-
-Làm trên nhánh riêng, commit theo Conventional Commits, mở Pull Request về `main` với mô tả what, why, how to test.

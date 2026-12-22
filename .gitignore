@@ -1,10 +1,17 @@
 desktop.ini
 Thumbs.db
 .DS_Store
+__MACOSX/
 bin/
 obj/
 .vs/
+.idea/
 *.user
 *.suo
 club-log.txt
 *.log
+.env
+appsettings.*.local.json
+coverage/
+TestResults/
+**/solution/
