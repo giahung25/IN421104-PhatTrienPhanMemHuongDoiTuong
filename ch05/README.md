@@ -1,50 +1,79 @@
-# Bài tập Ch05 — Authentication và Security: JWT + QR Check-in (starter)
+# Chương 5 — Authentication & Security: JWT + Argon2id + Identity + QR Check-in
 
-Đề bài đầy đủ: `../de-bai.html`. Rubric: `../rubric.html`. Đánh giá HĐ1.3 (Bài tập chương), CLO2, CLO4, CLO5, CLO7.
+* **Môn học:** Phát triển phần mềm hướng đối tượng (`IN4211` / `IN421104`)
+* **Giảng viên hướng dẫn:** ThS. Nguyễn Tuấn Kiệt
+* **Sinh viên thực hiện:** Phan Trần Gia Hưng
+* **Mã số sinh viên (MSSV):** `0024417689`
+* **Lớp:** ĐHCNTT24B-IT
+* **Nhánh Git:** `ch05/0024417689`
 
-## Chạy thử
+---
+
+## 1. Tổng quan các biện pháp bảo mật đã triển khai
+
+1. **Argon2id Password Hashing (`Argon2PasswordHasher`, `IdentityArgon2Hasher`):**
+   - Tham số chuẩn vượt khuyến nghị OWASP: **64 MB RAM**, **4 iterations**, **2 parallelism**, salt ngẫu nhiên **16 byte**, output **32 byte**.
+   - Lưu trữ định dạng `base64(salt):base64(hash)`, so sánh bằng `CryptographicOperations.FixedTimeEquals` để chống timing attack.
+   - Tích hợp thay thế PBKDF2 mặc định của ASP.NET Core Identity.
+2. **JWT Access Token & Refresh Token Rotation (`JwtTokenService`, `LoginCommandHandler`, `RefreshCommandHandler`):**
+   - Access token ký HS256 (bắt buộc `JwtSettings:Secret >= 32 bytes`), chứa claims `sub`, `email`, `jti`, `role`, và custom claims (`permission`).
+   - Refresh token ngẫu nhiên 32 byte, DB chỉ lưu bản băm **SHA-256**. Xoay vòng mỗi lần làm mới; phát hiện dùng lại token đã thu hồi sẽ tự động **thu hồi toàn bộ phiên** (`RevokeAllAsync`).
+   - Đăng nhập sai email hay sai mật khẩu đều trả về cùng một thông điệp lỗi `401 Unauthorized` (chống dò email).
+   - Cấu hình `MapInboundClaims = false`, `ClockSkew = TimeSpan.Zero`, `NameClaimType = "sub"`, `RoleClaimType = "role"`.
+3. **ASP.NET Core Identity, Role, Claim & Authorization Policies (`Policies.cs`):**
+   - Quản lý `AppUser`, `AppRole` qua `IdentityDbContext` (mật khẩu >= 8 ký tự, có chữ hoa, có chữ số, email duy nhất).
+   - Policy `AdminOnly`: yêu cầu role `Admin`.
+   - Policy `CanIssueQr`: yêu cầu role `Admin` **hoặc** claim `permission = qr.issue`.
+4. **QR Check-in có chữ ký HMAC-SHA256 (`QrTokenService`, `CheckInService`):**
+   - Payload định dạng `base64url(json{eventId, issuedAt}).base64url(HMAC-SHA256)`.
+   - Kiểm tra **chữ ký trước** bằng `FixedTimeEquals`, sau đó kiểm tra hạn **15 phút**, khớp `eventId`, đã đăng ký (chưa hủy), và chống check-in trùng (`409`).
+5. **CORS, HTTPS, Rate Limiting & Secret Management:**
+   - CORS policy `EduHubWeb` giới hạn origin theo cấu hình `Cors:AllowedOrigins`, đặt trước `UseAuthentication()`.
+   - Bật `UseHsts()` và `UseHttpsRedirection()` khi không ở môi trường Development.
+   - Rate limiting: 10 req/phút/IP cho nhóm auth, 20 req/phút/user cho check-in.
+   - Secret được truyền qua `dotnet user-secrets` hoặc biến môi trường (`JwtSettings__Secret`), tuyệt đối không commit `.env` hay secret thật.
+
+---
+
+## 2. Bảng Endpoint
+
+| Method | Đường dẫn | Quyền & Mã trạng thái |
+|---|---|---|
+| POST | `/api/auth/register` | Công khai (`201`, mật khẩu yếu/email trùng: `400`) |
+| POST | `/api/auth/login` | Công khai (`200` cặp token, sai: `401`) |
+| POST | `/api/auth/refresh` | Công khai (`200` cặp token mới, dùng lại/hết hạn: `401`) |
+| POST | `/api/auth/logout` | Thu hồi refresh token (`204`) |
+| GET | `/api/auth/me` | Đã đăng nhập (`200` thông tin claims) |
+| GET | `/api/clubs`, `/api/events` | Đã đăng nhập (thiếu token: `401`) |
+| POST/DELETE | `/api/clubs`, DELETE `/api/events/{id}` | Policy `AdminOnly` (Member: `403`) |
+| POST | `/api/events/{id}/register` | Đã đăng nhập (`201`, trùng: `409`) |
+| POST | `/api/events/{id}/generate-qr` | Policy `CanIssueQr` (`200`, hạn 15 phút) |
+| POST | `/api/events/{id}/checkin` | Đã đăng nhập (`200`, QR sai/hết hạn/sai event: `400`, chưa đăng ký: `403`, trùng: `409`) |
+
+---
+
+## 3. Tài khoản mẫu (tạo bởi `DbSeeder`)
+
+| Email | Mật khẩu | Vai trò / Claim |
+|---|---|---|
+| `admin@eduhub.local` | `Admin@123` | `Admin` |
+| `member@eduhub.local` | `Member@123` | `Member` |
+| `organizer@eduhub.local` | `Organizer@123` | `Member` + claim `permission = qr.issue` |
+
+---
+
+## 4. Hướng dẫn chạy & kiểm thử
 
 ```bash
-cd 02_Projects/ch05/starter
-docker compose up -d postgres            # PostgreSQL 16, DB "eduhub", mật khẩu mặc định "secret"
-dotnet build                             # starter build được ngay
+# 1. Thiết lập secret (không commit secret thật vào Git)
 dotnet user-secrets set "JwtSettings:Secret" "chuoi-ngau-nhien-it-nhat-32-ky-tu-abcdef" --project EduHub.API
-dotnet test                              # 9 test đỏ cho đến khi bạn làm xong các TODO 6.x
-dotnet run --project EduHub.API          # mở /swagger
+
+# 2. Build & chạy unit test (22/22 pass, không cần PostgreSQL)
+dotnet build EduHub.sln -c Release
+dotnet test EduHub.sln -c Release
+
+# 3. Chạy cùng PostgreSQL trong Docker
+docker compose up -d postgres
+dotnet run --project EduHub.API
+# Mở Swagger UI (/swagger), bấm Authorize và dán accessToken để thử nghiệm
 ```
-
-Có thể thay user-secrets bằng biến môi trường `JwtSettings__Secret` (xem `.env.example`).
-Không commit secret thật.
-
-## Danh sách TODO
-
-Mỗi `// TODO x.y` trong mã nguồn thuộc một nhiệm vụ của đề bài. Tìm nhanh bằng cách tìm `TODO` trong thư mục.
-
-| Nhiệm vụ | TODO | Nằm ở |
-|---|---|---|
-| 1. Argon2id | 1.1 đến 1.6 | `EduHub.Infrastructure/Auth/Argon2PasswordHasher.cs` |
-| | 1.7, 1.8 | `EduHub.API/Program.cs` (đăng ký hasher cho ứng dụng và cho Identity) |
-| 2. JWT access + refresh | 2.1 đến 2.3 | `EduHub.Infrastructure/Auth/JwtTokenService.cs` |
-| | 2.4 đến 2.6 | `EduHub.Application/Auth/LoginCommand.cs` |
-| | 2.7 đến 2.11 | `EduHub.Application/Auth/RefreshCommand.cs` |
-| | 2.12, 2.13 | `EduHub.API/Controllers/AuthController.cs` |
-| | 2.14 | `EduHub.API/Program.cs` (cấu hình JwtBearer) |
-| 3. Identity, role, claim, Policy | 3.1 đến 3.3 | `EduHub.Infrastructure/Persistence/Repositories.cs` |
-| | 3.4, 3.5 | `EduHub.API/Security/Policies.cs` |
-| | 3.6 đến 3.9 | `ClubsController.cs`, `EventsController.cs` |
-| | 3.10, 3.11 | `EduHub.API/Program.cs` (Identity, AddAuthorization) |
-| 4. QR check-in | 4.1 đến 4.6 | `EduHub.Infrastructure/Auth/QrTokenService.cs` |
-| | 4.7 đến 4.11 | `EduHub.Application/CheckIns/CheckInService.cs` |
-| 5. CORS, HTTPS, secret | 5.1 đến 5.3 | `EduHub.API/Program.cs` |
-| 6. Test | 6.1 đến 6.9 | `EduHub.Tests/` |
-
-## Đã viết sẵn (không cần sửa)
-
-- Entity `Club`, `Event`, `Registration`, `CheckIn`, `RefreshToken`; `IdentityDbContext`, seed 3 tài khoản mẫu
-- `RefreshTokens.Hash` (băm SHA-256 refresh token), `IssueAsync` (phát cặp token), `IdentityArgon2Hasher` (cầu nối Argon2id cho Identity)
-- Rate limiting cho đăng nhập và check-in, Swagger có nút Authorize
-- Lớp hỗ trợ test: `ManualClock` (đồng hồ giả), `InMemoryRefreshTokenStore`, `TestAccounts`
-
-## Quy ước nộp bài
-
-Nhánh `ch05/<MSSV>`, commit theo Conventional Commits viết bằng tiếng Anh, mở Pull Request về `main` và tag giảng viên.
