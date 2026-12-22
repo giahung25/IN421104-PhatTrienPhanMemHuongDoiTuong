@@ -46,8 +46,15 @@ builder.Services.AddDbContext<EduHubDbContext>(o =>
     o.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 
 // --- ASP.NET Core Identity: người dùng, vai trò, claim (lưu bằng EF Core) ---
-// TODO 3.10: builder.Services.AddIdentityCore<AppUser>(...).AddRoles<AppRole>().AddEntityFrameworkStores<EduHubDbContext>()
-//            Luật mật khẩu: tối thiểu 8 ký tự, có chữ hoa, có chữ số; email không được trùng.
+builder.Services.AddIdentityCore<AppUser>(o =>
+    {
+        o.Password.RequiredLength = 8;
+        o.Password.RequireDigit = true;
+        o.Password.RequireUppercase = true;
+        o.User.RequireUniqueEmail = true;
+    })
+    .AddRoles<AppRole>()
+    .AddEntityFrameworkStores<EduHubDbContext>();
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IPasswordHasher, Argon2PasswordHasher>();
@@ -79,10 +86,12 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             RoleClaimType = "role"
         };
     });
-// TODO 3.11: builder.Services.AddAuthorization(Policies.Configure);
+builder.Services.AddAuthorization(Policies.Configure);
 
-// TODO 5.1: CORS — AddCors với policy tên "EduHubWeb": chỉ cho origin trong Cors:AllowedOrigins,
-//           method GET/POST/DELETE, header Authorization và Content-Type (KHÔNG dùng AllowAnyOrigin)
+builder.Services.AddCors(o => o.AddPolicy("EduHubWeb", p => p
+    .WithOrigins(builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [])
+    .WithMethods("GET", "POST", "DELETE")
+    .WithHeaders("Authorization", "Content-Type")));
 
 // --- Rate limiting: chống dò mật khẩu và thử QR hàng loạt ---
 builder.Services.AddRateLimiter(o =>
@@ -107,11 +116,15 @@ using (var scope = app.Services.CreateScope())
         scope.ServiceProvider.GetRequiredService<RoleManager<AppRole>>());
 }
 
-// TODO 5.2: khi KHÔNG phải môi trường Development: app.UseHsts() và app.UseHttpsRedirection()
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+    app.UseHttpsRedirection();
+}
 
 app.UseSwagger();
 app.UseSwaggerUI();
-// TODO 5.3: app.UseCors("EduHubWeb");   // đặt trước Authentication
+app.UseCors("EduHubWeb");
 app.UseAuthentication();   // phải đứng TRƯỚC UseAuthorization
 app.UseRateLimiter();      // đặt sau Authentication để giới hạn theo từng người dùng
 app.UseAuthorization();
